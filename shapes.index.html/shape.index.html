@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>形状大冒险 - Let's Learn More!</title>
+    <style>
+        :root {
+            --bg-color: #FFF9C4;
+            --btn-color: #FF7043;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background-color: var(--bg-color);
+            font-family: 'Comic Sans MS', 'Arial', sans-serif;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            height: 600px;
+            background: white;
+            border: 8px solid #FFCA28;
+            border-radius: 20px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #ui-layer {
+            margin-top: 20px;
+            text-align: center;
+            z-index: 10;
+        }
+        .info-bar {
+            display: flex;
+            gap: 50px;
+            font-size: 24px;
+            color: #5D4037;
+            font-weight: bold;
+        }
+        #question-box {
+            margin: 40px 0;
+            font-size: 48px;
+            color: #E64A19;
+        }
+        #options-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 20px;
+            width: 80%;
+        }
+        .option-btn {
+            padding: 20px;
+            font-size: 28px;
+            border: none;
+            background: #4FC3F7;
+            color: white;
+            border-radius: 15px;
+            cursor: pointer;
+            transition: transform 0.1s, background 0.3s;
+            box-shadow: 0 5px 0 #0288D1;
+        }
+        .option-btn:active {
+            transform: translateY(5px);
+            box-shadow: none;
+        }
+        #input-box {
+            display: none;
+            flex-direction: column;
+            gap: 20px;
+        }
+        #word-input {
+            font-size: 32px;
+            padding: 10px;
+            border-radius: 10px;
+            border: 3px solid #FF7043;
+            text-align: center;
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+        }
+        #start-screen {
+            position: absolute;
+            inset: 0;
+            background: rgba(255,255,255,0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="start-screen">
+        <h1 style="font-size: 60px; color: #FF7043;">形状大冒险</h1>
+        <button class="option-btn" style="width: 200px;" onclick="startGame()">开始游戏!</button>
+    </div>
+
+    <div id="ui-layer">
+        <div class="info-bar">
+            <span>时间: <span id="timer">30</span>s</span>
+            <span>分数: <span id="score">0</span></span>
+            <span>环节: <span id="level">1</span></span>
+        </div>
+        <div id="question-box">准备好了吗？</div>
+        
+        <div id="options-grid"></div>
+        
+        <div id="input-box">
+            <input type="text" id="word-input" placeholder="在这里输入拼写..." autocomplete="off">
+            <button class="option-btn" onclick="checkSpelling()">提交</button>
+        </div>
+    </div>
+    <canvas id="canvas"></canvas>
+</div>
+
+<script>
+    const shapes = [
+        { en: "triangle", zh: "三角形", color: "#4CAF50" },
+        { en: "square", zh: "正方形", color: "#F44336" },
+        { en: "circle", zh: "圆形", color: "#FFEB3B" },
+        { en: "star", zh: "星形", color: "#2196F3" },
+        { en: "diamond", zh: "菱形", color: "#FF9800" },
+        { en: "heart", zh: "心形", color: "#E91E63" },
+        { en: "oval", zh: "椭圆形", color: "#9C27B0" },
+        { en: "rectangle", zh: "长方形", color: "#795548" }
+    ];
+
+    let currentLevel = 1;
+    let score = 0;
+    let timeLeft = 30;
+    let currentAnswer = "";
+    let gameActive = false;
+    let timerInterval;
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 800;
+    canvas.height = 600;
+
+    // --- 音效系统 ---
+    function playSound(type) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === 'pop') { // 爆炸音效
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + 0.2);
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.2);
+        } else if (type === 'win') { // 成功音效
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(500, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(800, audioCtx.currentTime + 0.1);
+            gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.3);
+        }
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.3);
+    }
+
+    // --- 爆炸特效 ---
+    let particles = [];
+    function createExplosion(x, y, color) {
+        for (let i = 0; i < 20; i++) {
+            particles.push({
+                x: x, y: y,
+                vx: (Math.random() - 0.5) * 15,
+                vy: (Math.random() - 0.5) * 15,
+                life: 1.0,
+                color: color
+            });
+        }
+    }
+
+    function animate() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        particles = particles.filter(p => p.life > 0);
+        particles.forEach(p => {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life -= 0.02;
+            ctx.fillStyle = p.color;
+            ctx.globalAlpha = p.life;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+            ctx.fill();
+        });
+        requestAnimationFrame(animate);
+    }
+    animate();
+
+    // --- 游戏逻辑 ---
+    function startGame() {
+        document.getElementById('start-screen').style.display = 'none';
+        score = 0;
+        currentLevel = 1;
+        timeLeft = 30;
+        gameActive = true;
+        updateUI();
+        nextQuestion();
+        timerInterval = setInterval(() => {
+            timeLeft--;
+            document.getElementById('timer').innerText = timeLeft;
+            if (timeLeft <= 0) endGame();
+        }, 1000);
+    }
+
+    function nextQuestion() {
+        if (!gameActive) return;
+        const qBox = document.getElementById('question-box');
+        const grid = document.getElementById('options-grid');
+        const inputArea = document.getElementById('input-box');
+        const item = shapes[Math.floor(Math.random() * shapes.length)];
+        
+        grid.innerHTML = "";
+        inputArea.style.display = "none";
+        grid.style.display = "grid";
+
+        if (score >= 10 && currentLevel === 1) currentLevel = 2;
+        if (score >= 20 && currentLevel === 2) currentLevel = 3;
+        updateUI();
+
+        if (currentLevel === 1) {
+            qBox.innerText = `点击：${item.zh}`;
+            currentAnswer = item.en;
+            generateOptions(item.en, 'en');
+            speak(item.zh);
+        } else if (currentLevel === 2) {
+            qBox.innerText = `Which one is: ${item.en}?`;
+            currentAnswer = item.zh;
+            generateOptions(item.zh, 'zh');
+            speak(item.en);
+        } else {
+            qBox.innerText = `拼写单词：${item.zh}`;
+            currentAnswer = item.en;
+            grid.style.display = "none";
+            inputArea.style.display = "flex";
+            document.getElementById('word-input').value = "";
+            document.getElementById('word-input').focus();
+        }
+    }
+
+    function generateOptions(correct, type) {
+        let opts = [correct];
+        while(opts.length < 4) {
+            let rand = shapes[Math.floor(Math.random() * shapes.length)][type];
+            if(!opts.includes(rand)) opts.push(rand);
+        }
+        opts.sort(() => Math.random() - 0.5).forEach(opt => {
+            const btn = document.createElement('button');
+            btn.className = 'option-btn';
+            btn.innerText = opt;
+            btn.onclick = (e) => checkAnswer(opt, e.target);
+            document.getElementById('options-grid').appendChild(btn);
+        });
+    }
+
+    function checkAnswer(ans, element) {
+        if (ans === currentAnswer) {
+            score += 2;
+            playSound('win');
+            const rect = element.getBoundingClientRect();
+            createExplosion(rect.left - canvas.offsetLeft + 50, rect.top - canvas.offsetTop + 20, '#4CAF50');
+            nextQuestion();
+        } else {
+            playSound('pop');
+            element.style.background = "#ccc";
+        }
+    }
+
+    function checkSpelling() {
+        const val = document.getElementById('word-input').value.toLowerCase().trim();
+        if (val === currentAnswer) {
+            score += 5;
+            playSound('win');
+            nextQuestion();
+        } else {
+            playSound('pop');
+        }
+    }
+
+    function speak(text) {
+        const msg = new SpeechSynthesisUtterance(text);
+        msg.lang = text.match(/[a-z]/i) ? 'en-US' : 'zh-CN';
+        window.speechSynthesis.speak(msg);
+    }
+
+    function updateUI() {
+        document.getElementById('score').innerText = score;
+        document.getElementById('level').innerText = currentLevel;
+    }
+
+    function endGame() {
+        gameActive = false;
+        clearInterval(timerInterval);
+        alert(`游戏结束！你的得分是: ${score}`);
+        location.reload();
+    }
+</script>
+
+</body>
+</html>
